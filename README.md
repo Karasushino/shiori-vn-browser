@@ -19,8 +19,10 @@ Auto-hide fades the cursor out when it stops moving; clicking does not bring it 
 
 ## Sending your shelf to the TV
 Both devices must be on the same network.
-1. On the TV choose **Add from phone**. It shows an address and a PIN.
-2. In Shiori on the phone choose **Send to TV**, or open the address in any browser to add one link.
+1. On the TV choose **Add from phone**. It shows a QR code, an address and a PIN.
+2. Scan the code with the phone camera. Add one link on the page, or tap **Send my whole shelf**.
+
+Without scanning, use **Send to TV** in Shiori and type the address and PIN.
 
 This sends addresses, titles and cover links. It does not send saves or screenshot covers.
 The TV only listens while that screen is open. The connection is not encrypted.

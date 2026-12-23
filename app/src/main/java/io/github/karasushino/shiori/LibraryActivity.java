@@ -68,7 +68,7 @@ public class LibraryActivity extends Activity {
         actions.setPadding(0, dp(10), 0, 0);
         actions.addView(button("Add from phone",
                 v -> startActivity(new Intent(this, ReceiveActivity.class))));
-        actions.addView(button("Send to TV", v -> sendDialog()));
+        actions.addView(button("Send to TV", v -> sendDialog(null, null)));
         root.addView(actions);
 
         GridView grid = new GridView(this);
@@ -106,6 +106,28 @@ public class LibraryActivity extends Activity {
         root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         grid.requestFocus();
+        if (state == null) handleLink(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleLink(intent);
+    }
+
+    /**
+     * shiori://send links come from the TV's web page. Any website could make one, so it only
+     * pre-fills the dialog (the user still has to tap Send) and only for local network addresses.
+     */
+    private void handleLink(Intent intent) {
+        Uri link = intent.getData();
+        if (link == null || !"shiori".equals(link.getScheme()) || !"send".equals(link.getHost())) return;
+        String host = link.getQueryParameter("host");
+        String pin = link.getQueryParameter("pin");
+        String local = "(10\\.\\d+|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d+\\.\\d+(:\\d{1,5})?";
+        if (host == null || pin == null || !host.matches(local) || !pin.matches("\\d{6}")) return;
+        entries = library.load();
+        sendDialog(host, pin);
     }
 
     @Override
@@ -152,7 +174,7 @@ public class LibraryActivity extends Activity {
         return b;
     }
 
-    private void sendDialog() {
+    private void sendDialog(String host, String code) {
         if (entries.isEmpty()) {
             Toast.makeText(this, "Your shelf is empty", Toast.LENGTH_SHORT).show();
             return;
@@ -160,9 +182,10 @@ public class LibraryActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(20), dp(8), dp(20), 0);
-        String last = getSharedPreferences("settings", MODE_PRIVATE).getString("tv", "");
+        String last = host != null ? host
+                : getSharedPreferences("settings", MODE_PRIVATE).getString("tv", "");
         EditText address = field(form, "TV address, e.g. 192.168.1.20", last);
-        EditText pin = field(form, "PIN shown on the TV", "");
+        EditText pin = field(form, "PIN shown on the TV", code != null ? code : "");
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         pin.setInputType(InputType.TYPE_CLASS_NUMBER);
         new AlertDialog.Builder(this)

@@ -74,15 +74,28 @@ final class ShelfServer {
             }
         }
         if (request.startsWith("GET / ")) {
-            reply(out, "200 OK", page(""));
+            reply(out, "200 OK", page("", false));
+            return;
+        }
+        if (request.startsWith("GET /?pin=")) {
+            // The QR code link. Wrong PINs here count against the same limit as the form.
+            String given = request.substring("GET /?pin=".length()).split(" ", 2)[0];
+            if (wrongPins >= MAX_WRONG_PINS) {
+                reply(out, "429 Too Many Requests", page("Locked. Reopen the screen on the TV.", false));
+            } else if (!pin.equals(given)) {
+                wrongPins++;
+                reply(out, "403 Forbidden", page("Wrong PIN", false));
+            } else {
+                reply(out, "200 OK", page("", true));
+            }
             return;
         }
         if (!request.startsWith("POST / ")) {
-            reply(out, "404 Not Found", page("Not found"));
+            reply(out, "404 Not Found", page("Not found", false));
             return;
         }
         if (length < 0 || length > MAX_BODY) {
-            reply(out, "413 Payload Too Large", page("Too much data"));
+            reply(out, "413 Payload Too Large", page("Too much data", false));
             return;
         }
         byte[] body = new byte[length];
@@ -99,14 +112,14 @@ final class ShelfServer {
             }
         }
         if (wrongPins >= MAX_WRONG_PINS) {
-            reply(out, "429 Too Many Requests", page("Locked. Reopen the screen on the TV."));
+            reply(out, "429 Too Many Requests", page("Locked. Reopen the screen on the TV.", false));
         } else if (!pin.equals(form.get("pin"))) {
             wrongPins++;
-            reply(out, "403 Forbidden", page("Wrong PIN"));
+            reply(out, "403 Forbidden", page("Wrong PIN", false));
         } else {
             int count = receiver.receive(form);
-            if (count > 0) reply(out, "200 OK", page("Added to the shelf: " + count));
-            else reply(out, "400 Bad Request", page("That isn't a web address"));
+            if (count > 0) reply(out, "200 OK", page("Added to the shelf: " + count, false));
+            else reply(out, "400 Bad Request", page("That isn't a web address", false));
         }
     }
 
@@ -124,16 +137,24 @@ final class ShelfServer {
     }
 
     /** Only fixed text goes into the page, never anything the client sent. */
-    private static String page(String message) {
+    private String page(String message, boolean trusted) {
+        // Only a client that already proved it knows the PIN gets it filled in.
+        String app = trusted
+                ? "<p><a id=app>Send my whole shelf from the Shiori app</a></p>"
+                + "<script>document.getElementById('app').href='shiori://send?host='"
+                + "+encodeURIComponent(location.host)+'&pin=" + pin + "'</script>"
+                + "<p>Or add a single link:</p>"
+                : "";
         return "<!doctype html><meta charset=utf-8>"
                 + "<meta name=viewport content='width=device-width,initial-scale=1'><title>Shiori</title>"
                 + "<style>body{background:#17121F;color:#F5EEFA;font-family:sans-serif;max-width:28em;"
                 + "margin:auto;padding:1.5em}h1{color:#FF8FB1}input,button{box-sizing:border-box;width:100%;"
                 + "font-size:1em;padding:.8em;margin:.3em 0;border-radius:8px;border:1px solid #3B3049;"
-                + "background:#241C31;color:#F5EEFA}button{background:#FF8FB1;color:#17121F}</style>"
-                + "<h1>栞 Shiori</h1><p>" + message + "</p>"
+                + "background:#241C31;color:#F5EEFA}button{background:#FF8FB1;color:#17121F}a{color:#FF8FB1}</style>"
+                + "<h1>栞 Shiori</h1><p>" + message + "</p>" + app
                 + "<form method=post action=/>"
-                + "<input name=pin placeholder='PIN shown on the TV' inputmode=numeric required>"
+                + "<input name=pin placeholder='PIN shown on the TV' inputmode=numeric required"
+                + (trusted ? " value=" + pin : "") + ">"
                 + "<input name=url placeholder='Web address' required>"
                 + "<input name=title placeholder='Title (optional)'>"
                 + "<input name=cover placeholder='Cover image address (optional)'>"

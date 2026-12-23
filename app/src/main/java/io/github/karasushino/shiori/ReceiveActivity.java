@@ -1,12 +1,20 @@
 package io.github.karasushino.shiori;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.WindowManager;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
+import com.google.zxing.WriterException;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -19,6 +27,7 @@ import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
@@ -43,6 +52,7 @@ public class ReceiveActivity extends Activity {
     protected void onStart() {
         super.onStart();
         root.removeAllViews();
+        root.setOrientation(LinearLayout.VERTICAL);
         line("Add from your phone", 24, "#FF8FB1");
         try {
             server = new ShelfServer(PORT, this::receive);
@@ -54,12 +64,13 @@ public class ReceiveActivity extends Activity {
         if (addresses.isEmpty()) {
             line("Not connected to a network.", 16, "#F5EEFA");
         } else {
-            line("On the same Wi-Fi, open this in your phone's browser,\n"
-                    + "or use \"Send to TV\" in Shiori:", 16, "#A99BBD");
+            line("On the same Wi-Fi, scan with your phone's camera", 16, "#A99BBD");
+            qr("http://" + addresses.get(0) + ":" + server.port() + "/?pin=" + server.pin);
+            line("or type it in:", 14, "#A99BBD");
             for (String address : addresses) {
-                line(address + ":" + server.port(), 28, "#F5EEFA");
+                line(address + ":" + server.port(), 20, "#F5EEFA");
             }
-            line("PIN  " + server.pin, 36, "#FF8FB1");
+            line("PIN  " + server.pin, 26, "#FF8FB1");
         }
         status = line("Press Back when you're done", 14, "#A99BBD");
     }
@@ -107,6 +118,32 @@ public class ReceiveActivity extends Activity {
         list.add(e);
     }
 
+    private void qr(String text) {
+        Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
+        hints.put(EncodeHintType.MARGIN, 3);   // the white border scanners need
+        try {
+            BitMatrix m = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints);
+            int w = m.getWidth();
+            int[] pixels = new int[w * w];
+            for (int y = 0; y < w; y++) {
+                for (int x = 0; x < w; x++) {
+                    pixels[y * w + x] = m.get(x, y) ? Color.BLACK : Color.WHITE;
+                }
+            }
+            Bitmap small = Bitmap.createBitmap(pixels, w, w, Bitmap.Config.RGB_565);
+            // Fit short TV screens, and scale by whole pixels so the edges stay sharp.
+            int shortSide = Math.min(getResources().getDisplayMetrics().widthPixels,
+                    getResources().getDisplayMetrics().heightPixels);
+            int size = Math.max(1, shortSide * 2 / 5 / w) * w;
+            ImageView image = new ImageView(this);
+            image.setImageBitmap(Bitmap.createScaledBitmap(small, size, size, false));
+            image.setContentDescription("QR code for adding from a phone");
+            root.addView(image, new LinearLayout.LayoutParams(size, size));
+        } catch (WriterException impossible) {
+            // The typed address below still works.
+        }
+    }
+
     private static List<String> addresses() {
         List<String> found = new ArrayList<>();
         try {
@@ -129,7 +166,7 @@ public class ReceiveActivity extends Activity {
         t.setTextSize(sp);
         t.setTextColor(Color.parseColor(color));
         t.setGravity(Gravity.CENTER);
-        t.setPadding(24, 10, 24, 10);
+        t.setPadding(24, 4, 24, 4);
         root.addView(t);
         return t;
     }
