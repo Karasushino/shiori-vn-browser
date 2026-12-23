@@ -19,7 +19,7 @@ Auto-hide fades the cursor out when it stops moving; clicking does not bring it 
 
 ## Sending your shelf to the TV
 Both devices must be on the same network.
-1. On the TV choose **Add from phone**. It shows a QR code, an address and a PIN.
+1. On the TV choose **Connect phone**. It shows a QR code, an address and a PIN.
 2. Scan the code with the phone camera. Add one link on the page, or tap **Send my whole shelf**.
 
 Without scanning, use **Send to TV** in Shiori and type the address and PIN.
@@ -32,11 +32,20 @@ Saves stay in the app's WebView storage. Uninstalling or clearing the app's data
 Removing a shelf entry does not.
 
 ### Save backup
-Shiori copies each game's **localStorage** into the app's files when you leave, open the menu, and
-every 30 seconds. If the site's storage is later empty, it offers to restore. The menu can also restore
-the latest copy or the one from an earlier session.
+Shiori copies each game's saves into the app's files: **localStorage** every 30 seconds, and
+localStorage plus small **IndexedDB** stores when you open the menu or leave. If the storage is later
+wiped, it offers to restore. The menu can restore the latest or an earlier copy.
 
-It does not cover IndexedDB, game files, uninstalling or **Clear data**.
+Large stores (game assets, or anything over 8 MB in total) are left out. It does not survive
+uninstalling or **Clear data**.
+
+### Syncing saves between devices
+1. Open and leave each game once, so it has a backup.
+2. On one device choose **Connect phone**.
+3. On the other choose **Sync saves**, enter the address and PIN, then **Send mine** or **Get theirs**.
+4. Open the game on the receiving device and accept the received saves.
+
+Both devices must use the same web address for a game.
 
 ## Signing
 Android only installs an update signed with the same key as the installed app. Add two repository

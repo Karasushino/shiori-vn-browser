@@ -53,9 +53,30 @@ public class ReceiveActivity extends Activity {
         super.onStart();
         root.removeAllViews();
         root.setOrientation(LinearLayout.VERTICAL);
-        line("Add from your phone", 24, "#FF8FB1");
+        line("Connect your phone", 24, "#FF8FB1");
         try {
-            server = new ShelfServer(PORT, this::receive);
+            SaveStore store = new SaveStore(getFilesDir());
+            server = new ShelfServer(PORT, this::receive, new ShelfServer.Saves() {
+                @Override
+                public List<String> sites() {
+                    return store.sites();
+                }
+
+                @Override
+                public byte[] read(String site) {
+                    return store.read(site);
+                }
+
+                @Override
+                public boolean receive(String site, byte[] data) {
+                    boolean stored = store.receive(site, data);
+                    if (stored) {
+                        runOnUiThread(() -> status.setText(
+                                "Saves received. Open the game to apply them."));
+                    }
+                    return stored;
+                }
+            });
         } catch (IOException failed) {
             line("Couldn't start listening. Go back and try again.", 16, "#F5EEFA");
             return;

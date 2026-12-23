@@ -73,7 +73,7 @@ public class ReaderActivity extends Activity {
     private final Runnable periodicBackup = new Runnable() {
         @Override
         public void run() {
-            saves.snapshot(null);
+            saves.snapshot(false, null);
             handler.postDelayed(this, BACKUP_EVERY_MS);
         }
     };
@@ -249,8 +249,10 @@ public class ReaderActivity extends Activity {
     private void leave() {
         if (leaving) return;
         leaving = true;
-        handler.postDelayed(this::finish, 700);
-        saves.snapshot(this::finish);
+        handler.postDelayed(() -> Toast.makeText(this, "Backing up saves…",
+                Toast.LENGTH_SHORT).show(), 700);
+        handler.postDelayed(this::finish, 12_000);
+        saves.snapshot(true, this::finish);
     }
 
     private void direction(int index, boolean down) {
@@ -376,7 +378,7 @@ public class ReaderActivity extends Activity {
         if (isFinishing() || (menu != null && menu.isShowing())) return;
         release();
         stopMoving();
-        saves.snapshot(null);
+        saves.snapshot(true, null);
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         items.add("Resume");
@@ -399,10 +401,10 @@ public class ReaderActivity extends Activity {
         });
         items.add("Restore save backup");
         actions.add(saves::chooseRestore);
-        if (saves.usesIndexedDb) {
-            items.add("Note: IndexedDB data isn't backed up");
-            actions.add(() -> Toast.makeText(this, "This game also uses IndexedDB. If its saves are"
-                    + " there, this backup doesn't cover them.", Toast.LENGTH_LONG).show());
+        if (saves.incomplete) {
+            items.add("Note: some data isn't backed up");
+            actions.add(() -> Toast.makeText(this, "Large or unusual IndexedDB data is left out. "
+                    + "If this game keeps saves there, they aren't covered.", Toast.LENGTH_LONG).show());
         }
         items.add("Back to shelf");
         actions.add(this::leave);
@@ -460,7 +462,7 @@ public class ReaderActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(periodicBackup);
-        saves.snapshot(null);
+        if (!leaving) saves.snapshot(true, null);
         web.onPause();
         CookieManager.getInstance().flush();
     }
@@ -475,6 +477,7 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopMoving();
+        saves.close();
         handler.removeCallbacksAndMessages(null);
         if (menu != null) menu.dismiss();
         root.removeView(web);

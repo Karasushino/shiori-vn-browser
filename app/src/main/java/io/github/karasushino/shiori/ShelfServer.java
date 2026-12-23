@@ -10,6 +10,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** A tiny PIN protected web form for the local network. Plain Java, no Android classes. */
@@ -19,16 +20,27 @@ final class ShelfServer {
         int receive(Map<String, String> form);
     }
 
+    interface Saves {
+        List<String> sites();
+
+        byte[] read(String site);
+
+        boolean receive(String site, byte[] data);
+    }
+
+    static final int MAX_SAVE = 16 * 1024 * 1024;
     private static final int MAX_BODY = 256 * 1024;
     private static final int MAX_WRONG_PINS = 10;
 
     final String pin = String.format("%06d", new SecureRandom().nextInt(1_000_000));
     private final Receiver receiver;
+    private final Saves saves;
     private final ServerSocket socket;
     private int wrongPins;
 
-    ShelfServer(int preferredPort, Receiver receiver) throws IOException {
+    ShelfServer(int preferredPort, Receiver receiver, Saves saves) throws IOException {
         this.receiver = receiver;
+        this.saves = saves;
         ServerSocket s;
         try {
             s = new ServerSocket(preferredPort);
@@ -73,6 +85,11 @@ final class ShelfServer {
                 length = Integer.parseInt(header.substring(colon + 1).trim());
             }
         }
+        String[] parts = request.split(" ");
+        if (parts.length > 1 && parts[1].startsWith("/saves?")) {
+            serveSaves(parts[0], parts[1].substring("/saves?".length()), length, in, out);
+            return;
+        }
         if (request.startsWith("GET / ")) {
             reply(out, "200 OK", page("", false));
             return;
@@ -98,19 +115,8 @@ final class ShelfServer {
             reply(out, "413 Payload Too Large", page("Too much data", false));
             return;
         }
-        byte[] body = new byte[length];
-        for (int read = 0; read < length; ) {
-            int n = in.read(body, read, length - read);
-            if (n < 0) throw new IOException("Body cut short");
-            read += n;
-        }
-        Map<String, String> form = new HashMap<>();
-        for (String pair : new String(body, StandardCharsets.UTF_8).split("&")) {
-            int equals = pair.indexOf('=');
-            if (equals > 0) {
-                form.put(decode(pair.substring(0, equals)), decode(pair.substring(equals + 1)));
-            }
-        }
+        byte[] body = body(in, length);
+        Map<String, String> form = parse(new String(body, StandardCharsets.UTF_8));
         if (wrongPins >= MAX_WRONG_PINS) {
             reply(out, "429 Too Many Requests", page("Locked. Reopen the screen on the TV.", false));
         } else if (!pin.equals(form.get("pin"))) {
@@ -121,6 +127,58 @@ final class ShelfServer {
             if (count > 0) reply(out, "200 OK", page("Added to the shelf: " + count, false));
             else reply(out, "400 Bad Request", page("That isn't a web address", false));
         }
+    }
+
+    /** Save transfer between two copies of the app. The PIN is checked before reading the body. */
+    private void serveSaves(String method, String query, int length, InputStream in, OutputStream out)
+            throws IOException {
+        Map<String, String> args = parse(query);
+        if (wrongPins >= MAX_WRONG_PINS) {
+            send(out, "429 Too Many Requests", "text/plain", new byte[0]);
+            return;
+        }
+        if (!pin.equals(args.get("pin"))) {
+            wrongPins++;
+            send(out, "403 Forbidden", "text/plain", new byte[0]);
+            return;
+        }
+        String site = args.get("site");
+        if (method.equals("GET") && site == null) {
+            // One site per line. Sites can't contain line breaks.
+            StringBuilder list = new StringBuilder();
+            for (String s : saves.sites()) list.append(s).append('\n');
+            send(out, "200 OK", "text/plain", list.toString().getBytes(StandardCharsets.UTF_8));
+        } else if (method.equals("GET")) {
+            byte[] data = saves.read(site);
+            if (data == null) send(out, "404 Not Found", "text/plain", new byte[0]);
+            else send(out, "200 OK", "application/json", data);
+        } else if (method.equals("POST") && site != null && length >= 0 && length <= MAX_SAVE) {
+            boolean stored = saves.receive(site, body(in, length));
+            send(out, stored ? "200 OK" : "400 Bad Request", "text/plain", new byte[0]);
+        } else {
+            send(out, "400 Bad Request", "text/plain", new byte[0]);
+        }
+    }
+
+    private static byte[] body(InputStream in, int length) throws IOException {
+        byte[] body = new byte[length];
+        for (int read = 0; read < length; ) {
+            int n = in.read(body, read, length - read);
+            if (n < 0) throw new IOException("Body cut short");
+            read += n;
+        }
+        return body;
+    }
+
+    private static Map<String, String> parse(String encoded) throws IOException {
+        Map<String, String> values = new HashMap<>();
+        for (String pair : encoded.split("&")) {
+            int equals = pair.indexOf('=');
+            if (equals > 0) {
+                values.put(decode(pair.substring(0, equals)), decode(pair.substring(equals + 1)));
+            }
+        }
+        return values;
     }
 
     private static String decode(String value) throws IOException {
@@ -162,8 +220,12 @@ final class ShelfServer {
     }
 
     private static void reply(OutputStream out, String status, String html) throws IOException {
-        byte[] body = html.getBytes(StandardCharsets.UTF_8);
-        out.write(("HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\n"
+        send(out, status, "text/html; charset=utf-8", html.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void send(OutputStream out, String status, String type, byte[] body)
+            throws IOException {
+        out.write(("HTTP/1.1 " + status + "\r\nContent-Type: " + type + "\r\n"
                 + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
                 .getBytes(StandardCharsets.US_ASCII));
         out.write(body);

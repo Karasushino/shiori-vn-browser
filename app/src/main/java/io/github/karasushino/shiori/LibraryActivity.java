@@ -66,9 +66,10 @@ public class LibraryActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setPadding(0, dp(10), 0, 0);
-        actions.addView(button("Add from phone",
+        actions.addView(button("Connect phone",
                 v -> startActivity(new Intent(this, ReceiveActivity.class))));
         actions.addView(button("Send to TV", v -> sendDialog(null, null)));
+        actions.addView(button("Sync saves", v -> syncDialog()));
         root.addView(actions);
 
         GridView grid = new GridView(this);
@@ -200,6 +201,87 @@ public class LibraryActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void syncDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText address = field(form, "Other device's address",
+                getSharedPreferences("settings", MODE_PRIVATE).getString("tv", ""));
+        EditText pin = field(form, "PIN shown there", "");
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this)
+                .setTitle("Sync saves")
+                .setMessage("On the other device, choose \"Connect phone\" first.")
+                .setView(form)
+                .setPositiveButton("Send mine", (d, w) -> sync(address, pin, true))
+                .setNeutralButton("Get theirs", (d, w) -> sync(address, pin, false))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void sync(EditText address, EditText pinField, boolean sending) {
+        String host = address.getText().toString().trim()
+                .replaceFirst("^https?://", "").replaceFirst("/.*$", "");
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putString("tv", host).apply();
+        String pin = pinField.getText().toString().trim();
+        Toast.makeText(this, "Syncing saves…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String message;
+            try {
+                String base = "http://" + (host.contains(":") ? host : host + ":" + ReceiveActivity.PORT)
+                        + "/saves?pin=" + URLEncoder.encode(pin, "UTF-8");
+                SaveStore store = new SaveStore(getFilesDir());
+                int count = 0;
+                if (sending) {
+                    for (String site : store.sites()) {
+                        byte[] data = store.read(site);
+                        if (data == null) continue;
+                        request(base + "&site=" + URLEncoder.encode(site, "UTF-8"), data);
+                        count++;
+                    }
+                } else {
+                    String list = new String(request(base, null), StandardCharsets.UTF_8);
+                    for (String site : list.split("\n")) {
+                        if (site.isEmpty()) continue;
+                        byte[] data = request(base + "&site=" + URLEncoder.encode(site, "UTF-8"), null);
+                        if (store.receive(site, data)) count++;
+                    }
+                }
+                message = count == 0 ? "No saves to sync yet. Open each game once first."
+                        : (sending ? "Sent" : "Got") + " saves for " + count
+                        + " game(s). Open a game on " + (sending ? "the other" : "this")
+                        + " device to apply them.";
+            } catch (IOException | RuntimeException failed) {
+                message = "Sync failed. Check the address, PIN and Wi-Fi.";
+            }
+            String result = message;
+            runOnUiThread(() -> Toast.makeText(this, result, Toast.LENGTH_LONG).show());
+        }).start();
+    }
+
+    /** GET when body is null, otherwise POST. Throws on anything but 200. */
+    private static byte[] request(String url, byte[] body) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(30000);
+            if (body != null) {
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+            try (InputStream in = c.getInputStream()) {
+                return SaveStore.readAll(in, ShelfServer.MAX_SAVE);
+            }
+        } finally {
+            c.disconnect();
+        }
     }
 
     private void send(String host, String pin) {
