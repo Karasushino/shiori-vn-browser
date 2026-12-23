@@ -31,6 +31,13 @@ The TV only listens while that screen is open. The connection is not encrypted.
 Saves stay in the app's WebView storage. Uninstalling or clearing the app's data deletes them.
 Removing a shelf entry does not.
 
+### Save backup
+Shiori copies each game's **localStorage** into the app's files when you leave, open the menu, and
+every 30 seconds. If the site's storage is later empty, it offers to restore. The menu can also restore
+the latest copy or the one from an earlier session.
+
+It does not cover IndexedDB, game files, uninstalling or **Clear data**.
+
 ## Signing
 Android only installs an update signed with the same key as the installed app. Add two repository
 secrets (Settings > Secrets and variables > Actions):

@@ -36,6 +36,7 @@ import java.util.List;
 /** Full screen WebView with a D-pad driven cursor. */
 public class ReaderActivity extends Activity {
     private static final long HOLD_BACK_MS = 600;
+    private static final long BACKUP_EVERY_MS = 30_000;
     private static final long HIDE_CURSOR_MS = 3000;
     private static final int CURSOR_AUTO = 0;
     private static final int CURSOR_HIDDEN = 2;
@@ -65,6 +66,17 @@ public class ReaderActivity extends Activity {
     private float twoFingerX, twoFingerY;
     private long twoFingerStart;
     private boolean twoFingerGesture;
+
+    private SaveBackup saves;
+    private boolean leaving;
+
+    private final Runnable periodicBackup = new Runnable() {
+        @Override
+        public void run() {
+            saves.snapshot(null);
+            handler.postDelayed(this, BACKUP_EVERY_MS);
+        }
+    };
 
     private final Runnable hideCursor = () -> {
         if (cursorMode() == CURSOR_AUTO) cursor.show(false);
@@ -123,7 +135,13 @@ public class ReaderActivity extends Activity {
         s.setAllowContentAccess(false);
         CookieManager.getInstance().setAcceptCookie(true);
 
+        saves = new SaveBackup(this, web);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                saves.pageLoaded();
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String scheme = request.getUrl().getScheme();
@@ -223,8 +241,16 @@ public class ReaderActivity extends Activity {
         } else if (web.canGoBack()) {
             web.goBack();
         } else {
-            finish();
+            leave();
         }
+    }
+
+    /** Backs up the saves before closing. Closes anyway if the page doesn't answer. */
+    private void leave() {
+        if (leaving) return;
+        leaving = true;
+        handler.postDelayed(this::finish, 700);
+        saves.snapshot(this::finish);
     }
 
     private void direction(int index, boolean down) {
@@ -350,6 +376,7 @@ public class ReaderActivity extends Activity {
         if (isFinishing() || (menu != null && menu.isShowing())) return;
         release();
         stopMoving();
+        saves.snapshot(null);
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         items.add("Resume");
@@ -370,8 +397,15 @@ public class ReaderActivity extends Activity {
                     .putInt("cursor", (cursorMode() + 1) % CURSOR_NAMES.length).apply();
             wakeCursor();
         });
+        items.add("Restore save backup");
+        actions.add(saves::chooseRestore);
+        if (saves.usesIndexedDb) {
+            items.add("Note: IndexedDB data isn't backed up");
+            actions.add(() -> Toast.makeText(this, "This game also uses IndexedDB. If its saves are"
+                    + " there, this backup doesn't cover them.", Toast.LENGTH_LONG).show());
+        }
         items.add("Back to shelf");
-        actions.add(this::finish);
+        actions.add(this::leave);
         menu = new AlertDialog.Builder(this)
                 .setTitle("栞  Paused")
                 .setItems(items.toArray(new String[0]), (d, which) -> actions.get(which).run())
@@ -402,7 +436,7 @@ public class ReaderActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
-    private void immersive() {
+    void immersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -425,6 +459,8 @@ public class ReaderActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        handler.removeCallbacks(periodicBackup);
+        saves.snapshot(null);
         web.onPause();
         CookieManager.getInstance().flush();
     }
@@ -433,6 +469,7 @@ public class ReaderActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        handler.postDelayed(periodicBackup, BACKUP_EVERY_MS);
     }
 
     @Override
