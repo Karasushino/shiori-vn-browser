@@ -8,11 +8,14 @@ Download `shiori.apk` from the [latest release](../../releases/tag/latest) and s
 ## Controls
 | Action | TV remote | Phone |
 | --- | --- | --- |
-| Move cursor | D-pad (hold to speed up) | Touch the page |
+| Move cursor | D-pad (tap to nudge, hold to glide) | Touch the page |
 | Click | OK (hold and move to drag) | Tap |
-| Menu | Hold Back, double tap Back, or Menu | Back |
+| Back | Back (previous page, then the shelf) | Back |
+| Menu | Hold Back, or Menu | Two-finger tap |
 | Scroll wheel | Channel up / down | Swipe |
 | Edit a shelf entry | Hold OK | Long press |
+
+The menu sets the cursor to auto-hide, always visible or hidden.
 
 ## Saves
 Saves stay in the app's WebView storage. Uninstalling or clearing the app's data deletes them.

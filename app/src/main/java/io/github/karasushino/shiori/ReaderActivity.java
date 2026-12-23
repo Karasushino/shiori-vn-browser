@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -35,6 +36,16 @@ import java.util.List;
 /** Full screen WebView with a D-pad driven cursor. */
 public class ReaderActivity extends Activity {
     private static final long HOLD_BACK_MS = 600;
+    private static final long HIDE_CURSOR_MS = 3000;
+    private static final int CURSOR_AUTO = 0;
+    private static final int CURSOR_HIDDEN = 2;
+    private static final String[] CURSOR_NAMES = {"auto-hide", "always visible", "hidden"};
+    // Cursor motion, in dp and seconds: a tap nudges, a hold glides and then speeds up.
+    private static final float TAP_DP = 4;
+    private static final float GLIDE_DP_PER_S = 110;
+    private static final float TOP_DP_PER_S = 650;
+    private static final float GLIDE_S = 0.25f;
+    private static final float RAMP_S = 1.0f;
     private static final float[] SPEEDS = {0.6f, 1f, 1.6f};
     private static final String[] SPEED_NAMES = {"slow", "normal", "fast"};
 
@@ -47,9 +58,38 @@ public class ReaderActivity extends Activity {
     private AlertDialog menu;
     private boolean tv;
     private long pressTime;          // non-zero while OK is held
-    private long moveStart;
     private boolean backLongHandled;
-    private long lastBackTap;
+    private final boolean[] held = new boolean[4];   // up, down, left, right
+    private long moveStartNanos;
+    private long lastFrameNanos;                     // zero while the cursor is still
+    private float twoFingerX, twoFingerY;
+    private long twoFingerStart;
+    private boolean twoFingerGesture;
+
+    private final Runnable hideCursor = () -> {
+        if (cursorMode() == CURSOR_AUTO && pressTime == 0) cursor.show(false);
+    };
+
+    /** Moves the cursor once per screen refresh, so motion doesn't depend on key repeat. */
+    private final Choreographer.FrameCallback frame = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long nanos) {
+            int dx = (held[3] ? 1 : 0) - (held[2] ? 1 : 0);
+            int dy = (held[1] ? 1 : 0) - (held[0] ? 1 : 0);
+            if (dx == 0 && dy == 0) {
+                lastFrameNanos = 0;
+                return;
+            }
+            // Cap the gap so a stalled frame on a slow TV can't make the cursor jump.
+            float dt = Math.max(0, Math.min((nanos - lastFrameNanos) / 1e9f, 0.05f));
+            float t = (nanos - moveStartNanos) / 1e9f;
+            lastFrameNanos = nanos;
+            float ramp = Math.max(0, Math.min((t - GLIDE_S) / RAMP_S, 1));
+            float speed = GLIDE_DP_PER_S + (TOP_DP_PER_S - GLIDE_DP_PER_S) * ramp * ramp;
+            nudge(dx * speed * dt, dy * speed * dt);
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
 
     private final Runnable holdBack = () -> {
         backLongHandled = true;
@@ -109,11 +149,11 @@ public class ReaderActivity extends Activity {
 
         root.post(() -> {
             cursor.moveTo(root.getWidth() / 2f, root.getHeight() / 2f);
-            cursor.show(tv);
+            if (tv) wakeCursor();
         });
         web.requestFocus();
         web.loadUrl(getIntent().getStringExtra("url"));
-        Toast.makeText(this, tv ? "Hold Back for the menu" : "Press Back for the menu",
+        Toast.makeText(this, tv ? "Hold Back for the menu" : "Tap with two fingers for the menu",
                 Toast.LENGTH_SHORT).show();
     }
 
@@ -132,16 +172,16 @@ public class ReaderActivity extends Activity {
         }
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (down) move(0, -1, event.getRepeatCount());
+                direction(0, down);
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) move(0, 1, event.getRepeatCount());
+                direction(1, down);
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (down) move(-1, 0, event.getRepeatCount());
+                direction(2, down);
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (down) move(1, 0, event.getRepeatCount());
+                direction(3, down);
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
@@ -172,36 +212,97 @@ public class ReaderActivity extends Activity {
             return;
         }
         handler.removeCallbacks(holdBack);
-        if (backLongHandled || event.isCanceled()) return;
-        long now = SystemClock.uptimeMillis();
-        // Phones open the menu at once. Some TV remotes can't hold, so double tap works too.
-        if (!tv || now - lastBackTap < 500) {
-            showMenu();
-        } else {
-            Toast.makeText(this, "Hold Back for the menu", Toast.LENGTH_SHORT).show();
-        }
-        lastBackTap = now;
+        if (!backLongHandled && !event.isCanceled()) goBack();
     }
 
-    private void move(int dx, int dy, int repeat) {
-        long now = SystemClock.uptimeMillis();
-        if (repeat == 0) moveStart = now;
-        float density = getResources().getDisplayMetrics().density;
-        float speed = SPEEDS[speedIndex()];
-        // Small first step for precision, then accelerate while held.
-        float step = (8 + Math.min(now - moveStart, 1200) / 30f) * density * speed;
-        float x = Math.max(0, Math.min(root.getWidth() - 1, cursor.x + dx * step));
-        float y = Math.max(0, Math.min(root.getHeight() - 1, cursor.y + dy * step));
-        cursor.show(true);
+    private void goBack() {
+        if (fullscreenView != null) {
+            fullscreenCallback.onCustomViewHidden();
+            root.removeView(fullscreenView);
+            fullscreenView = null;
+        } else if (web.canGoBack()) {
+            web.goBack();
+        } else {
+            finish();
+        }
+    }
+
+    private void direction(int index, boolean down) {
+        if (!down) {
+            held[index] = false;
+            return;
+        }
+        if (held[index]) return;   // key repeat: the frame loop is already moving
+        held[index] = true;
+        float dx = index == 3 ? TAP_DP : index == 2 ? -TAP_DP : 0;
+        float dy = index == 1 ? TAP_DP : index == 0 ? -TAP_DP : 0;
+        nudge(dx, dy);
+        if (lastFrameNanos == 0) {
+            moveStartNanos = lastFrameNanos = System.nanoTime();
+            Choreographer.getInstance().postFrameCallback(frame);
+        }
+    }
+
+    private void stopMoving() {
+        for (int i = 0; i < held.length; i++) held[i] = false;
+        lastFrameNanos = 0;
+        Choreographer.getInstance().removeFrameCallback(frame);
+    }
+
+    private void nudge(float dxDp, float dyDp) {
+        float scale = getResources().getDisplayMetrics().density * SPEEDS[speedIndex()];
+        float x = Math.max(0, Math.min(root.getWidth() - 1, cursor.x + dxDp * scale));
+        float y = Math.max(0, Math.min(root.getHeight() - 1, cursor.y + dyDp * scale));
         cursor.moveTo(x, y);
+        wakeCursor();
         if (pressTime != 0) touch(MotionEvent.ACTION_MOVE);   // drag sliders
         else mouse(MotionEvent.ACTION_HOVER_MOVE, 0);         // menu hover effects
     }
 
+    private void wakeCursor() {
+        handler.removeCallbacks(hideCursor);
+        int mode = cursorMode();
+        cursor.show(mode != CURSOR_HIDDEN);
+        if (mode == CURSOR_AUTO) handler.postDelayed(hideCursor, HIDE_CURSOR_MS);
+    }
+
+    private int cursorMode() {
+        return getSharedPreferences("settings", MODE_PRIVATE).getInt("cursor", CURSOR_AUTO);
+    }
+
+    /** Two-finger tap opens the menu on phones, leaving Back free to go back. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            twoFingerGesture = false;
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
+            twoFingerGesture = true;
+            twoFingerStart = e.getEventTime();
+            twoFingerX = e.getX(1);
+            twoFingerY = e.getY(1);
+        } else if (twoFingerGesture && action == MotionEvent.ACTION_POINTER_UP
+                && e.getPointerCount() == 2) {
+            int i = e.findPointerIndex(e.getPointerId(1));
+            float slop = 24 * getResources().getDisplayMetrics().density;
+            if (e.getEventTime() - twoFingerStart < 300
+                    && Math.abs(e.getX(i) - twoFingerX) < slop
+                    && Math.abs(e.getY(i) - twoFingerY) < slop) {
+                MotionEvent cancel = MotionEvent.obtain(e);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);   // so the page doesn't count it as a tap
+                cancel.recycle();
+                showMenu();
+                return true;
+            }
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
     private void press() {
-        cursor.show(true);
         pressTime = SystemClock.uptimeMillis();
         touch(MotionEvent.ACTION_DOWN);
+        wakeCursor();
     }
 
     private void release() {
@@ -249,6 +350,7 @@ public class ReaderActivity extends Activity {
     private void showMenu() {
         if (isFinishing() || (menu != null && menu.isShowing())) return;
         release();
+        stopMoving();
         List<String> items = new ArrayList<>();
         List<Runnable> actions = new ArrayList<>();
         items.add("Resume");
@@ -263,6 +365,12 @@ public class ReaderActivity extends Activity {
         items.add("Cursor speed: " + SPEED_NAMES[speedIndex()]);
         actions.add(() -> getSharedPreferences("settings", MODE_PRIVATE).edit()
                 .putInt("speed", (speedIndex() + 1) % SPEEDS.length).apply());
+        items.add("Cursor: " + CURSOR_NAMES[cursorMode()]);
+        actions.add(() -> {
+            getSharedPreferences("settings", MODE_PRIVATE).edit()
+                    .putInt("cursor", (cursorMode() + 1) % CURSOR_NAMES.length).apply();
+            wakeCursor();
+        });
         items.add("Back to shelf");
         actions.add(this::finish);
         menu = new AlertDialog.Builder(this)
@@ -310,6 +418,7 @@ public class ReaderActivity extends Activity {
         if (focused) immersive();
         else {
             handler.removeCallbacks(holdBack);
+            stopMoving();
             release();
         }
     }
@@ -329,6 +438,7 @@ public class ReaderActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopMoving();
         handler.removeCallbacksAndMessages(null);
         if (menu != null) menu.dismiss();
         root.removeView(web);
