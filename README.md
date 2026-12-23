@@ -1,0 +1,32 @@
+# 栞 Shiori
+
+A small Android TV and phone browser for web ports of visual novels. No games are included.
+
+## Install
+Download `shiori.apk` from the [latest release](../../releases/tag/latest) and sideload it.
+
+## Controls
+| Action | TV remote | Phone |
+| --- | --- | --- |
+| Move cursor | D-pad (hold to speed up) | Touch the page |
+| Click | OK (hold and move to drag) | Tap |
+| Menu | Hold Back, double tap Back, or Menu | Back |
+| Scroll wheel | Channel up / down | Swipe |
+| Edit a shelf entry | Hold OK | Long press |
+
+## Saves
+Saves stay in the app's WebView storage. Uninstalling or clearing the app's data deletes them.
+Removing a shelf entry does not.
+
+## Signing
+Android only installs an update signed with the same key as the installed app. Add two repository
+secrets (Settings > Secrets and variables > Actions):
+
+- `SIGNING_KEYSTORE_B64`: base64 of a keystore with the key alias `shiori`
+- `SIGNING_PASSWORD`: its password (used for both store and key)
+
+```
+keytool -genkeypair -keystore shiori.jks -alias shiori -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 shiori.jks
+```
+Keep the keystore private and backed up.
