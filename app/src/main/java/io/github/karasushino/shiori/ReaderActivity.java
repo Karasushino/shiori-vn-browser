@@ -67,7 +67,7 @@ public class ReaderActivity extends Activity {
     private boolean twoFingerGesture;
 
     private final Runnable hideCursor = () -> {
-        if (cursorMode() == CURSOR_AUTO && pressTime == 0) cursor.show(false);
+        if (cursorMode() == CURSOR_AUTO) cursor.show(false);
     };
 
     /** Moves the cursor once per screen refresh, so motion doesn't depend on key repeat. */
@@ -301,8 +301,7 @@ public class ReaderActivity extends Activity {
 
     private void press() {
         pressTime = SystemClock.uptimeMillis();
-        touch(MotionEvent.ACTION_DOWN);
-        wakeCursor();
+        touch(MotionEvent.ACTION_DOWN);   // clicking never reveals a hidden cursor
     }
 
     private void release() {

@@ -15,7 +15,7 @@ Download `shiori.apk` from the [latest release](../../releases/tag/latest) and s
 | Scroll wheel | Channel up / down | Swipe |
 | Edit a shelf entry | Hold OK | Long press |
 
-The menu sets the cursor to auto-hide, always visible or hidden.
+Auto-hide fades the cursor out when it stops moving; clicking does not bring it back. The menu can also keep it always visible or hidden.
 
 ## Saves
 Saves stay in the app's WebView storage. Uninstalling or clearing the app's data deletes them.
