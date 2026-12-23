@@ -49,6 +49,7 @@ public class LibraryActivity extends Activity {
     private List<Library.Entry> entries;
     private final BaseAdapter adapter = new Shelf();
     private final Set<String> fetchedCovers = new HashSet<>();
+    private boolean narrow;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -57,7 +58,8 @@ public class LibraryActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(32), dp(20), dp(32), 0);
+        narrow = getResources().getConfiguration().screenWidthDp < 600;
+        root.setPadding(dp(narrow ? 16 : 32), dp(20), dp(narrow ? 16 : 32), 0);
 
         TextView title = text("栞  Shiori", 28, "#FF8FB1");
         title.setTypeface(Typeface.SERIF, Typeface.BOLD);
@@ -66,6 +68,7 @@ public class LibraryActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setPadding(0, dp(10), 0, 0);
+        actions.setBaselineAligned(false);
         actions.addView(button("Connect phone",
                 v -> startActivity(new Intent(this, ReceiveActivity.class))));
         actions.addView(button("Send to TV", v -> sendDialog(null, null)));
@@ -78,7 +81,7 @@ public class LibraryActivity extends Activity {
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setHorizontalSpacing(dp(12));
         grid.setVerticalSpacing(dp(12));
-        grid.setPadding(0, dp(16), 0, dp(24));
+        grid.setPadding(0, 0, 0, dp(24));
         grid.setClipToPadding(false);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         grid.setAdapter(adapter);
@@ -104,7 +107,10 @@ public class LibraryActivity extends Activity {
             }
         });
         grid.setOnFocusChangeListener((v, focused) -> v.post(() -> highlight((GridView) v)));
-        root.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+        // A margin, not padding: cards scrolled upwards are cut off before reaching the buttons.
+        LinearLayout.LayoutParams gridSpace = new LinearLayout.LayoutParams(-1, 0, 1);
+        gridSpace.topMargin = dp(12);
+        root.addView(grid, gridSpace);
         setContentView(root);
         grid.requestFocus();
         if (state == null) handleLink(getIntent());
@@ -167,10 +173,20 @@ public class LibraryActivity extends Activity {
         background.addState(new int[]{android.R.attr.state_pressed}, focused);
         background.addState(new int[]{}, box("#241C31", "#3B3049", 1));
         b.setBackground(background);
-        b.setPadding(dp(16), 0, dp(16), 0);
+        b.setPadding(dp(narrow ? 4 : 16), 0, dp(narrow ? 4 : 16), 0);
+        b.setSingleLine();
+        if (narrow) {
+            // Phones: three equal buttons across the width.
+            b.setTextSize(13);
+            b.setMinWidth(0);
+            b.setMinimumWidth(0);
+        }
         b.setOnClickListener(action);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(40));
-        params.rightMargin = dp(10);
+        LinearLayout.LayoutParams params = narrow
+                ? new LinearLayout.LayoutParams(0, dp(40), 1)
+                : new LinearLayout.LayoutParams(-2, dp(40));
+        // The row has three buttons; the last one needs no gap after it.
+        params.rightMargin = "Sync saves".contentEquals(label) ? 0 : dp(8);
         b.setLayoutParams(params);
         return b;
     }
