@@ -287,6 +287,12 @@ public class LibraryActivity extends Activity {
                 url.setError("Enter a web address");
                 return;
             }
+            for (Library.Entry other : entries) {
+                if (other != existing && Addresses.same(other.url, address)) {
+                    url.setError("Already on your shelf as " + other.title);
+                    return;
+                }
+            }
             Library.Entry e = existing == null ? new Library.Entry() : existing;
             e.url = address;
             e.title = name.getText().toString().trim();

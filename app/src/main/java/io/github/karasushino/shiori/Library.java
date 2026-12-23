@@ -52,7 +52,7 @@ final class Library {
         for (Entry in : incoming) {
             Entry match = null;
             for (Entry e : list) {
-                if (e.url.equals(in.url)) match = e;
+                if (Addresses.same(e.url, in.url)) match = e;
             }
             if (match == null) {
                 if (in.title.isEmpty()) in.title = Uri.parse(in.url).getHost();
