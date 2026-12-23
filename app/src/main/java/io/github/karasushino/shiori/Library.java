@@ -2,6 +2,7 @@ package io.github.karasushino.shiori;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -32,6 +33,39 @@ final class Library {
 
     File coverFile(String id) {
         return new File(coverDir, id + ".jpg");
+    }
+
+    /** Returns a usable http(s) address, adding https:// if needed, or null. */
+    static String webAddress(String text) {
+        if (text == null) return null;
+        String address = text.trim();
+        if (address.isEmpty()) return null;
+        if (!address.contains("://")) address = "https://" + address;
+        boolean web = address.startsWith("http://") || address.startsWith("https://");
+        String host = Uri.parse(address).getHost();
+        return web && host != null && !host.isEmpty() ? address : null;
+    }
+
+    /** Adds received entries. An address already on the shelf is updated, not duplicated. */
+    void merge(List<Entry> incoming) {
+        List<Entry> list = load();
+        for (Entry in : incoming) {
+            Entry match = null;
+            for (Entry e : list) {
+                if (e.url.equals(in.url)) match = e;
+            }
+            if (match == null) {
+                if (in.title.isEmpty()) in.title = Uri.parse(in.url).getHost();
+                list.add(in);
+                continue;
+            }
+            if (!in.title.isEmpty()) match.title = in.title;
+            if (!in.cover.isEmpty() && !in.cover.equals(match.cover)) {
+                match.cover = in.cover;
+                coverFile(match.id).delete();
+            }
+        }
+        save(list);
     }
 
     List<Entry> load() {

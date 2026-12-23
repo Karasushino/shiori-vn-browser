@@ -17,6 +17,14 @@ Download `shiori.apk` from the [latest release](../../releases/tag/latest) and s
 
 Auto-hide fades the cursor out when it stops moving; clicking does not bring it back. The menu can also keep it always visible or hidden.
 
+## Sending your shelf to the TV
+Both devices must be on the same network.
+1. On the TV choose **Add from phone**. It shows an address and a PIN.
+2. In Shiori on the phone choose **Send to TV**, or open the address in any browser to add one link.
+
+This sends addresses, titles and cover links. It does not send saves or screenshot covers.
+The TV only listens while that screen is open. The connection is not encrypted.
+
 ## Saves
 Saves stay in the app's WebView storage. Uninstalling or clearing the app's data deletes them.
 Removing a shelf entry does not.

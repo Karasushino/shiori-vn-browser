@@ -1,0 +1,151 @@
+package io.github.karasushino.shiori;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.HashMap;
+import java.util.Map;
+
+/** A tiny PIN protected web form for the local network. Plain Java, no Android classes. */
+final class ShelfServer {
+    interface Receiver {
+        /** Returns how many entries were accepted. */
+        int receive(Map<String, String> form);
+    }
+
+    private static final int MAX_BODY = 256 * 1024;
+    private static final int MAX_WRONG_PINS = 10;
+
+    final String pin = String.format("%06d", new SecureRandom().nextInt(1_000_000));
+    private final Receiver receiver;
+    private final ServerSocket socket;
+    private int wrongPins;
+
+    ShelfServer(int preferredPort, Receiver receiver) throws IOException {
+        this.receiver = receiver;
+        ServerSocket s;
+        try {
+            s = new ServerSocket(preferredPort);
+        } catch (IOException busy) {
+            s = new ServerSocket(0);
+        }
+        socket = s;
+        Thread thread = new Thread(this::run, "shelf-server");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    int port() {
+        return socket.getLocalPort();
+    }
+
+    void stop() {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // Already closed.
+        }
+    }
+
+    private void run() {
+        while (!socket.isClosed()) {
+            try (Socket client = socket.accept()) {
+                client.setSoTimeout(5000);
+                serve(client.getInputStream(), client.getOutputStream());
+            } catch (IOException | RuntimeException badRequest) {
+                // Drop this client and keep listening.
+            }
+        }
+    }
+
+    private void serve(InputStream in, OutputStream out) throws IOException {
+        String request = line(in);
+        int length = 0;
+        for (String header; !(header = line(in)).isEmpty(); ) {
+            int colon = header.indexOf(':');
+            if (colon > 0 && header.substring(0, colon).equalsIgnoreCase("Content-Length")) {
+                length = Integer.parseInt(header.substring(colon + 1).trim());
+            }
+        }
+        if (request.startsWith("GET / ")) {
+            reply(out, "200 OK", page(""));
+            return;
+        }
+        if (!request.startsWith("POST / ")) {
+            reply(out, "404 Not Found", page("Not found"));
+            return;
+        }
+        if (length < 0 || length > MAX_BODY) {
+            reply(out, "413 Payload Too Large", page("Too much data"));
+            return;
+        }
+        byte[] body = new byte[length];
+        for (int read = 0; read < length; ) {
+            int n = in.read(body, read, length - read);
+            if (n < 0) throw new IOException("Body cut short");
+            read += n;
+        }
+        Map<String, String> form = new HashMap<>();
+        for (String pair : new String(body, StandardCharsets.UTF_8).split("&")) {
+            int equals = pair.indexOf('=');
+            if (equals > 0) {
+                form.put(decode(pair.substring(0, equals)), decode(pair.substring(equals + 1)));
+            }
+        }
+        if (wrongPins >= MAX_WRONG_PINS) {
+            reply(out, "429 Too Many Requests", page("Locked. Reopen the screen on the TV."));
+        } else if (!pin.equals(form.get("pin"))) {
+            wrongPins++;
+            reply(out, "403 Forbidden", page("Wrong PIN"));
+        } else {
+            int count = receiver.receive(form);
+            if (count > 0) reply(out, "200 OK", page("Added to the shelf: " + count));
+            else reply(out, "400 Bad Request", page("That isn't a web address"));
+        }
+    }
+
+    private static String decode(String value) throws IOException {
+        return URLDecoder.decode(value, "UTF-8");
+    }
+
+    private static String line(InputStream in) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        for (int c; (c = in.read()) != '\n'; ) {
+            if (c < 0 || bytes.size() > 8192) throw new IOException("Bad header");
+            if (c != '\r') bytes.write(c);
+        }
+        return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    /** Only fixed text goes into the page, never anything the client sent. */
+    private static String page(String message) {
+        return "<!doctype html><meta charset=utf-8>"
+                + "<meta name=viewport content='width=device-width,initial-scale=1'><title>Shiori</title>"
+                + "<style>body{background:#17121F;color:#F5EEFA;font-family:sans-serif;max-width:28em;"
+                + "margin:auto;padding:1.5em}h1{color:#FF8FB1}input,button{box-sizing:border-box;width:100%;"
+                + "font-size:1em;padding:.8em;margin:.3em 0;border-radius:8px;border:1px solid #3B3049;"
+                + "background:#241C31;color:#F5EEFA}button{background:#FF8FB1;color:#17121F}</style>"
+                + "<h1>栞 Shiori</h1><p>" + message + "</p>"
+                + "<form method=post action=/>"
+                + "<input name=pin placeholder='PIN shown on the TV' inputmode=numeric required>"
+                + "<input name=url placeholder='Web address' required>"
+                + "<input name=title placeholder='Title (optional)'>"
+                + "<input name=cover placeholder='Cover image address (optional)'>"
+                + "<button>Add to TV</button></form>";
+    }
+
+    private static void reply(OutputStream out, String status, String html) throws IOException {
+        byte[] body = html.getBytes(StandardCharsets.UTF_8);
+        out.write(("HTTP/1.1 " + status + "\r\nContent-Type: text/html; charset=utf-8\r\n"
+                + "Content-Length: " + body.length + "\r\nConnection: close\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+        out.write(body);
+        out.flush();
+    }
+}

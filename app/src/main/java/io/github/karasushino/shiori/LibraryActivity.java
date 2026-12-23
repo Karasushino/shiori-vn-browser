@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
@@ -25,19 +26,29 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class LibraryActivity extends Activity {
     private Library library;
     private List<Library.Entry> entries;
     private final BaseAdapter adapter = new Shelf();
+    private final Set<String> fetchedCovers = new HashSet<>();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -52,6 +63,13 @@ public class LibraryActivity extends Activity {
         title.setTypeface(Typeface.SERIF, Typeface.BOLD);
         root.addView(title);
         root.addView(text("Your visual novel shelf  ·  hold OK on a title to edit", 13, "#A99BBD"));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setPadding(0, dp(10), 0, 0);
+        actions.addView(button("Add from phone",
+                v -> startActivity(new Intent(this, ReceiveActivity.class))));
+        actions.addView(button("Send to TV", v -> sendDialog()));
+        root.addView(actions);
 
         GridView grid = new GridView(this);
         grid.setNumColumns(GridView.AUTO_FIT);
@@ -106,6 +124,97 @@ public class LibraryActivity extends Activity {
     private void refresh() {
         entries = library.load();
         adapter.notifyDataSetChanged();
+        // Fetch covers for entries that arrived from another device.
+        for (Library.Entry e : entries) {
+            if (!e.cover.isEmpty() && !library.coverFile(e.id).exists()
+                    && fetchedCovers.add(e.id + e.cover)) {
+                download(e);
+            }
+        }
+    }
+
+    private Button button(String label, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor("#F5EEFA"));
+        StateListDrawable background = new StateListDrawable();
+        GradientDrawable focused = box("#3A2A45", "#FF8FB1", 3);
+        background.addState(new int[]{android.R.attr.state_focused}, focused);
+        background.addState(new int[]{android.R.attr.state_pressed}, focused);
+        background.addState(new int[]{}, box("#241C31", "#3B3049", 1));
+        b.setBackground(background);
+        b.setPadding(dp(16), 0, dp(16), 0);
+        b.setOnClickListener(action);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(40));
+        params.rightMargin = dp(10);
+        b.setLayoutParams(params);
+        return b;
+    }
+
+    private void sendDialog() {
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "Your shelf is empty", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        String last = getSharedPreferences("settings", MODE_PRIVATE).getString("tv", "");
+        EditText address = field(form, "TV address, e.g. 192.168.1.20", last);
+        EditText pin = field(form, "PIN shown on the TV", "");
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(this)
+                .setTitle("Send shelf to TV")
+                .setMessage("On the TV, choose \"Add from phone\" first.")
+                .setView(form)
+                .setPositiveButton("Send", (d, w) -> {
+                    String host = address.getText().toString().trim()
+                            .replaceFirst("^https?://", "").replaceFirst("/.*$", "");
+                    getSharedPreferences("settings", MODE_PRIVATE).edit().putString("tv", host).apply();
+                    send(host, pin.getText().toString().trim());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void send(String host, String pin) {
+        JSONArray shelf = new JSONArray();
+        try {
+            for (Library.Entry e : entries) {
+                shelf.put(new JSONObject().put("url", e.url).put("title", e.title).put("cover", e.cover));
+            }
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        String target = "http://" + (host.contains(":") ? host : host + ":" + ReceiveActivity.PORT) + "/";
+        new Thread(() -> {
+            String message;
+            try {
+                byte[] body = ("pin=" + URLEncoder.encode(pin, "UTF-8")
+                        + "&shelf=" + URLEncoder.encode(shelf.toString(), "UTF-8"))
+                        .getBytes(StandardCharsets.UTF_8);
+                HttpURLConnection c = (HttpURLConnection) new URL(target).openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(10000);
+                c.setDoOutput(true);
+                c.setFixedLengthStreamingMode(body.length);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body);
+                }
+                int status = c.getResponseCode();
+                c.disconnect();
+                message = status == 200 ? "Shelf sent"
+                        : status == 403 ? "Wrong PIN"
+                        : status == 429 ? "Locked. Reopen the screen on the TV."
+                        : "The TV refused it (" + status + ")";
+            } catch (IOException | RuntimeException failed) {
+                message = "Couldn't reach the TV. Check the address and Wi-Fi.";
+            }
+            String result = message;
+            runOnUiThread(() -> Toast.makeText(this, result, Toast.LENGTH_LONG).show());
+        }).start();
     }
 
     private void open(Library.Entry e) {
@@ -150,27 +259,24 @@ public class LibraryActivity extends Activity {
                 .create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String address = url.getText().toString().trim();
-            if (address.isEmpty()) {
-                url.setError("Required");
-                return;
-            }
-            if (!address.contains("://")) address = "https://" + address;
-            String host = Uri.parse(address).getHost();
-            if (!(address.startsWith("http://") || address.startsWith("https://")) || host == null) {
+            String address = Library.webAddress(url.getText().toString());
+            if (address == null) {
                 url.setError("Enter a web address");
                 return;
             }
             Library.Entry e = existing == null ? new Library.Entry() : existing;
             e.url = address;
             e.title = name.getText().toString().trim();
-            if (e.title.isEmpty()) e.title = host;
+            if (e.title.isEmpty()) e.title = Uri.parse(address).getHost();
             String newCover = cover.getText().toString().trim();
             boolean coverChanged = !newCover.equals(e.cover);
             e.cover = newCover;
             if (existing == null) entries.add(e);
             library.save(entries);
-            if (coverChanged && !newCover.isEmpty()) download(e);
+            if (coverChanged && !newCover.isEmpty()) {   // refresh() downloads it
+                library.coverFile(e.id).delete();
+                fetchedCovers.remove(e.id + newCover);
+            }
             dialog.dismiss();
             refresh();
         });
