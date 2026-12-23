@@ -174,7 +174,7 @@ public class LibraryActivity extends Activity {
         return b;
     }
 
-    private void sendDialog(String host, String code) {
+    private void sendDialog(String linkHost, String code) {
         if (entries.isEmpty()) {
             Toast.makeText(this, "Your shelf is empty", Toast.LENGTH_SHORT).show();
             return;
@@ -182,7 +182,7 @@ public class LibraryActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(20), dp(8), dp(20), 0);
-        String last = host != null ? host
+        String last = linkHost != null ? linkHost
                 : getSharedPreferences("settings", MODE_PRIVATE).getString("tv", "");
         EditText address = field(form, "TV address, e.g. 192.168.1.20", last);
         EditText pin = field(form, "PIN shown on the TV", code != null ? code : "");
